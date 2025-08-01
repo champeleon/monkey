@@ -1,0 +1,89 @@
+---
+- name: Provision GCP VM using Ansible Google Cloud modules
+
+  block: 
+
+    # Setup tasks remain the same...
+    - name: Set GCloud Config Path to Writable Directory
+      ansible.builtin.shell: |
+        mkdir -p /tmp/gcloud-config
+        gcloud config configurations create ansible-config || true
+        gcloud config set core/log_http false
+      environment: "{{ gcloud_env }}"
+      changed_when: false
+    
+    - name: Authenticate gcloud using Service Account
+      ansible.builtin.command:
+        cmd: "gcloud auth activate-service-account --key-file={{ service_account_key }}"
+      environment: "{{ gcloud_env }}"
+      changed_when: false
+
+    - name: Set gcloud project ID
+      ansible.builtin.command:
+        cmd: "gcloud config set project {{ project_id }}"
+      environment: "{{ gcloud_env }}"
+      changed_when: false
+
+    # VM Creation
+    - name: Create GCP VM
+      google.cloud.gcp_compute_instance:
+        auth_kind: serviceaccount
+        service_account_file: "{{ service_account_key }}"
+        project: "{{ project_id }}"
+        zone: "{{ zone }}"
+        name: "{{ instance_name }}"
+        machine_type: "{{ machine_type }}"
+        disks:
+          - auto_delete: true
+            boot: true
+            initialize_params:
+              source_image: "projects/{{ image_project }}/global/images/family/{{ image_family }}"
+        network_interfaces:
+          - network:
+              selfLink: global/networks/default
+            # access_configs:
+            #   - name: External NAT
+            #     type: ONE_TO_ONE_NAT
+        state: present
+      register: vm_creation
+
+    # Improved instance status checking
+    - name: Get instance status
+      google.cloud.gcp_compute_instance_info:
+        auth_kind: serviceaccount
+        service_account_file: "{{ service_account_key }}"
+        project: "{{ project_id }}"
+        zone: "{{ zone }}"
+        filters: "name = {{ instance_name }}"
+      register: instance_info
+      until: instance_info.resources[0].status == "RUNNING"
+      retries: 20
+      delay: 10
+      
+    - name: Display VM provisioning details
+      debug:
+        msg: |
+          ==================== GCP VM PROVISIONING COMPLETE ====================
+          
+          VM has been successfully provisioned with the following details:
+          
+          [Basic Information]
+          • Instance Name: {{ instance_info.resources[0].name }}
+          • Project ID: {{ project_id }}
+          • Machine Type: {{ machine_type }}
+          • Region: {{ region }}
+          • Zone: {{ zone }}
+          • Status: {{ instance_info.resources[0].status }}
+          • Created At: {{ instance_info.resources[0].creationTimestamp | regex_replace('T.*', '') }} ({{ instance_info.resources[0].creationTimestamp | regex_replace('.*T([0-9:]+).*', '\\1') }} UTC)
+          
+          [Network Configuration]
+          • Internal IP: {{ instance_info.resources[0].networkInterfaces[0].networkIP }}
+          • External IP: {{ instance_info.resources[0].networkInterfaces[0].accessConfigs[0].natIP | default('Not assigned') }}
+          
+          [Storage]
+          • Boot Disk: {{ image_family }}
+          • Disk Size: {{ instance_info.resources[0].disks[0].diskSizeGb }}GB
+          • Disk Type: {{ instance_info.resources[0].disks[0].type.split('/')[-1] }}
+          
+          =====================================================================
+      when: instance_info.resources is defined and instance_info.resources | length > 0

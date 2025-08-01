@@ -1,0 +1,25 @@
+---
+# OpenShift configuration
+openshift_url: "https://api.cluster-bb4nx-1.dynamic.redhatworkshops.io:6443"
+openshift_username: "username"
+openshift_password: "yourpassword"
+project: "yourproject"
+
+# Jira configuration
+jira_url: "https://izeno-poc.atlassian.net"
+jira_username: "username@mail.com"
+jira_api_token: "xxxx"
+project_key: "yourproject"
+issue_type: "Report an incident"
+new_priority: "High"
+    
+# encode basic auth
+jira_auth: "{{ (jira_username + ':' + jira_api_token) | b64encode }}"
+
+# SMTP configuration for email notifications
+smtp_server: "mail.smtp2go.com"
+smtp_port: 2525
+smtp_username: "username"
+smtp_password: "yourpassword"
+recipient_email: "username@gmail.com"
+smtp_sender: "timhore@pulangpagi.com"

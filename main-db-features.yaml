@@ -1,0 +1,7 @@
+---
+- name: Install DB Features
+  hosts: serverDB
+  gather_facts: true
+  become: true
+  roles:
+    - db-features

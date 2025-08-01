@@ -1,0 +1,12 @@
+---    
+# This file is part of the Ansible role for provisioning a VM in GCP.
+service_account_key: "./sa-iac-pgd.json"
+project_id: "coe-poc-408608"
+region: "asia-southeast2"
+zone: "asia-southeast2-a"
+instance_name: "vm-test-from-ansible"
+machine_type: "e2-medium"
+image_family: "debian-11"
+image_project: "debian-cloud"
+gcloud_env:
+    CLOUDSDK_CONFIG: "/tmp/gcloud-config"

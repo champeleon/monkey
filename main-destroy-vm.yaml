@@ -1,0 +1,7 @@
+---
+- name: Remediation for Provisioning VM in GCP 
+  hosts: localhost
+  gather_facts: true
+  become: false
+  roles:
+    - destroy-vm

@@ -1,0 +1,76 @@
+---
+- name: Install and configure DB Features PostgreSQL
+  block:
+
+    - name: Install psycopg2 (PostgreSQL Python adapter)
+      ansible.builtin.dnf:
+        name: python3-psycopg2
+        state: present
+      become: true
+      when: ansible_distribution == 'RedHat' or ansible_distribution == 'CentOS'
+
+    - name: Add PostgreSQL YUM repo
+      become: true
+      become_user: root
+      shell: |
+        dnf install -y --nogpgcheck https://download.postgresql.org/pub/repos/yum/reporpms/EL-9-x86_64/pgdg-redhat-repo-latest.noarch.rpm
+      args:
+        creates: /etc/yum.repos.d/pgdg-redhat-all.repo
+      register: add_repo_result  # This was missing
+
+    - name: Debug add repo result
+      debug:
+        var: add_repo_result
+
+    - name: Disable built-in PostgreSQL module
+      ansible.builtin.command: dnf -y module disable postgresql
+      args:
+        creates: /etc/dnf/modules.d/postgresql.module
+
+    - name: Install PostgreSQL server and client
+      ansible.builtin.dnf:
+        name:
+          - "postgresql{{ postgresql_version }}"
+          - "postgresql{{ postgresql_version }}-server"
+        state: present
+      register: install_pg_result
+
+    - name: Debug PostgreSQL install result
+      debug:
+        var: install_pg_result
+
+    - name: Initialize PostgreSQL DB
+      ansible.builtin.command: "/usr/pgsql-{{ postgresql_version }}/bin/postgresql-{{ postgresql_version }}-setup initdb"
+      args:
+        creates: "/var/lib/pgsql/{{ postgresql_version }}/data/PG_VERSION"
+
+    - name: Enable and start PostgreSQL service
+      ansible.builtin.systemd:
+        name: "postgresql-{{ postgresql_version }}"
+        enabled: yes
+        state: started
+      
+    - name: Set password for postgres user
+      become: true
+      become_user: postgres
+      shell: |
+        PGPASSWORD="{{ db_password }}" psql -U postgres -h 127.0.0.1 -c "ALTER USER postgres WITH PASSWORD '{{ db_password }}';"
+      args:
+        executable: /bin/bash
+
+    - name: Create application user
+      community.postgresql.postgresql_user:
+        name: "{{ db_user }}"
+        password: "{{ db_password }}"
+        state: present
+        login_user: postgres
+        login_password: "{{ db_password }}"
+
+    - name: Create application database
+      community.postgresql.postgresql_db:
+        name: "{{ db_name }}"
+        owner: "{{ db_user }}"
+        encoding: UTF8
+        state: present
+        login_user: postgres
+        login_password: "{{ db_password }}"

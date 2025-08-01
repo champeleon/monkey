@@ -1,0 +1,88 @@
+- name: Precheck Pods Openshift
+
+  block:
+
+    - name: Set install path to user-writable directory
+      set_fact:
+        oc_install_path: "/tmp/bin/oc"
+
+    - name: Check if oc exists
+      stat:
+        path: "{{ oc_install_path }}"
+      register: oc_exists
+
+    - name: Download oc CLI if missing
+      get_url:
+        url: https://mirror.openshift.com/pub/openshift-v4/clients/oc/latest/linux/oc.tar.gz
+        dest: /tmp/oc.tar.gz
+      when: not oc_exists.stat.exists
+
+    - name: Create directory for extracting oc
+      file:
+        path: /tmp/occli
+        state: directory
+        mode: '0755'
+      when: not oc_exists.stat.exists
+
+    - name: Extract oc binary
+      unarchive:
+        src: /tmp/oc.tar.gz
+        dest: /tmp/occli/
+        remote_src: yes
+      when: not oc_exists.stat.exists
+
+    - name: Create bin directory for oc
+      file:
+        path: "/tmp/bin"
+        state: directory
+        mode: '0755'
+      when: not oc_exists.stat.exists
+
+    - name: Install oc to /tmp/bin
+      copy:
+        src: /tmp/occli/oc
+        dest: /tmp/bin/oc
+        mode: '0755'
+        remote_src: yes
+      when: not oc_exists.stat.exists
+
+    - name: Add /tmp/bin to PATH (session only)
+      shell: |
+        echo "export PATH=/tmp/bin:$PATH" >> ~/.bashrc
+      args:
+        executable: /bin/bash
+      when: not oc_exists.stat.exists
+
+    - name: Login to OpenShift
+      command: >
+        /tmp/bin/oc login --server={{ openshift_url }}
+        --username={{ openshift_username }}
+        --password={{ openshift_password }}
+        --insecure-skip-tls-verify=true
+      register: login_result
+      changed_when: false
+
+    - name: Fail if login is unsuccessful
+      fail:
+        msg: "Login to OpenShift failed."
+      when: login_result.rc != 0
+
+    - name: Get list of pods in the project "{{ project }}"
+      command: /tmp/bin/oc get pods -n {{ project }} --no-headers -o custom-columns="NAME:.metadata.name,STATUS:.status.containerStatuses[0].state.waiting.reason"
+      register: pods_result
+      changed_when: false
+
+    - name: Filter problematic pods (Pending, Terminating, CrashLoopBackOff, Failed, ImagePullBackOff)
+      set_fact:
+        problematic_pods: "{{ pods_result.stdout_lines | select('search', 'Pending|Terminating|CrashLoopBackOff|Failed|ImagePullBackOff') | list }}"
+
+    - name: Save problematic pods to a file
+      copy:
+        content: "{{ problematic_pods | join('\n') }}"
+        dest: "/tmp/openshift_pods_status.txt"
+      when: problematic_pods | length > 0
+
+    - name: Notify if no problematic pods found
+      debug:
+        msg: "All pods are running normally 🎉"
+      when: problematic_pods | length == 0

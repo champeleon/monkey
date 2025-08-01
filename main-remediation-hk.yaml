@@ -1,0 +1,7 @@
+---
+- name: Remediation for Housekeeping 
+  hosts: serverHK
+  gather_facts: true
+  become: true
+  roles:
+    - housekeeping-vm

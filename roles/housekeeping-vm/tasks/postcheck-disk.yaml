@@ -1,0 +1,23 @@
+---
+- name: Disk Status Check
+  
+  block: 
+    - name: Check disk usage
+      command: df -h
+      register: disk_usage
+
+    - name: Check disk usage with warning threshold
+      shell: df -h --output=pcent,target | awk '$1 ~ /[0-9]+%/ {print $1 " " $2}'
+      register: disk_alert
+
+    - name: Show disks exceeding 80% usage
+      debug:
+        msg: "⚠️ WARNING: Disk usage exceeds 80%: {{ item }}"
+      loop: "{{ disk_alert.stdout_lines }}"
+      when: "item.split(' ')[0] | regex_replace('%', '') | int > 80"
+
+    - name: Fail if any disk usage is over 90%
+      fail:
+        msg: "❌ CRITICAL: Disk usage is over 90% on {{ item.split(' ')[1] }}"
+      loop: "{{ disk_alert.stdout_lines }}"
+      when: "item.split(' ')[0] | regex_replace('%', '') | int > 90"

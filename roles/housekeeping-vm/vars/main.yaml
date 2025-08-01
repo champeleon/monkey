@@ -1,0 +1,43 @@
+---
+# This file defines variables for the housekeeping VM role in Ansible.
+scan_paths:
+  - /var/log/generate_logs
+usage_threshold: 70      # Set the disk usage threshold to 30%
+file_size_threshold: 5M  # File size threshold set to 5MB
+excluded_paths:
+  - /var/lib
+  - /boot
+  - /usr
+  - /etc
+  - /bin
+  - /sbin
+  - /lib
+  - /lib64
+  - /proc
+  - /sys
+  - /dev
+  - /run
+  - /home/ubuntu
+  - /root
+
+temp_log_dir: /tmp/disk_cleanup_logs  # Temporary directory for logs
+
+# Jira configuration
+jira_url: "https://atlassian.net"
+jira_username: "username@mail.com"
+jira_api_token: "xxxx"
+service_desk_id: "68"
+request_type: "10111"  # Request type ID for disk cleanup
+project_key: "your-project"
+    
+# encode basic auth
+jira_auth: "{{ (jira_username + ':' + jira_api_token) | b64encode }}"
+
+jira_issue_key_path: "/tmp/jira_issue_key_{{ project_key }}.txt"
+cleanup_log_files:
+  - "/tmp/disk_cleanup_logs/disk_usage_before.txt"
+  - "/tmp/disk_cleanup_logs/disk_usage_after.txt"
+  - "/tmp/disk_cleanup_logs/file_deleted.txt"
+
+# Paths for storing local files and Jira issue keys
+local_file_path: "/tmp/disk_status_{{ inventory_hostname }}.txt"

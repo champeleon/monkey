@@ -1,0 +1,12 @@
+---
+- name: Include precheck tasks
+  include_tasks: precheck-disk.yaml
+
+- name: Include Jira issue creation tasks
+  include_tasks: jira-create-issue-disk.yaml
+
+- name: Include Housekeeping tasks
+  include_tasks: hk-disk.yaml
+
+- name: Include postcheck tasks
+  include_tasks: postcheck-disk.yaml

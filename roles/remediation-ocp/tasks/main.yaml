@@ -1,0 +1,14 @@
+---
+- name: Include precheck tasks
+  include_tasks: precheck-pods-ocp.yaml
+
+- name: Include Jira issue creation tasks
+  include_tasks: jira-create-issue-ocp.yaml
+  when: problematic_pods | default([]) | length > 0
+
+- name: Include pod restart tasks
+  include_tasks: restart-pods-ocp.yaml
+  when: problematic_pods | default([]) | length > 0
+
+- name: Include postcheck tasks
+  include_tasks: postcheck-pods-ocp.yaml

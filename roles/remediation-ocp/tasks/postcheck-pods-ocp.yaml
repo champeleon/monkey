@@ -1,0 +1,32 @@
+- name: Postcheck Pods Openshift
+
+  block:
+
+    - name: Login to OpenShift
+      command: >
+        /tmp/bin/oc login --server={{ openshift_url }}
+        --username={{ openshift_username }}
+        --password={{ openshift_password }}
+        --insecure-skip-tls-verify=true
+      register: login_result
+      changed_when: false
+
+    - name: Fail if login is unsuccessful
+      fail:
+        msg: "Login to OpenShift failed."
+      when: login_result.rc != 0
+
+    - name: Get list of pods in the project "{{ project }}"
+      command: >
+        /tmp/bin/oc get pods -n {{ project }} --no-headers -o custom-columns="NAME:.metadata.name,STATUS:.status.containerStatuses[0].state.waiting.reason"
+      register: pods_result
+      changed_when: false
+
+    - name: Filter problematic pods (Pending, Terminating, CrashLoopBackOff, Failed)
+      set_fact:
+        problematic_pods: "{{ pods_result.stdout_lines | select('search', 'Pending|Terminating|CrashLoopBackOff|Failed') | list }}"
+
+    - name: Fail playbook if there are problematic pods
+      fail:
+        msg: "There are problematic pods in namespace {{ project }}: {{ problematic_pods | join(', ') }}"
+      when: problematic_pods | length > 0

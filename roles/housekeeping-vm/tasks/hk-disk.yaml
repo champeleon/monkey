@@ -1,0 +1,94 @@
+- name: Auto cleanup disk space (Delete large files)
+  
+
+  block:
+
+    - name: Get root (/) disk usage percent
+      shell: df / | awk 'NR==2 {gsub("%",""); print $5}' || true
+      register: root_usage
+      changed_when: false
+
+    - name: Create log directory
+      file:
+        path: "{{ temp_log_dir }}"
+        state: directory
+        mode: 0755
+
+    - name: Save disk usage before cleanup
+      shell: df -h > {{ temp_log_dir }}/disk_usage_before.txt || true
+      changed_when: false
+
+    - name: Filter excluded paths under scan paths
+      set_fact:
+        filtered_excluded_paths: >-
+          {{
+            excluded_paths
+            | select('match', '^(' + scan_paths | map('regex_escape') | join('|') + ')')
+            | list
+          }}
+
+    - name: Identify large files to delete
+      shell: |
+        find {{ scan_paths | join(' ') }} \
+        {% if filtered_excluded_paths | length > 0 %}
+        \( {{ filtered_excluded_paths
+              | map('regex_escape')
+              | map('regex_replace', '^', '-path ') 
+              | join(' -o ') }} \) -prune -o \
+        {% endif %}
+        -type f -size +{{ file_size_threshold }} -print 2>/dev/null || true
+      register: large_files
+      changed_when: false
+      failed_when: false
+      when: (root_usage.stdout | int) > (usage_threshold | int)
+
+    - name: Log large files
+      debug:
+        msg: |
+          ⚠️ WARNING: Found large files:
+          {% for file in large_files.stdout_lines %}
+          - {{ file }}
+          {% endfor %}
+      when:
+        - (root_usage.stdout | int) > (usage_threshold | int)
+        - large_files.stdout != ''
+
+    - name: Delete large files
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ large_files.stdout_lines }}"
+      when:
+        - (root_usage.stdout | int) > (usage_threshold | int)
+        - item not in excluded_paths
+
+    - name: Save disk usage after cleanup
+      shell: df -h > {{ temp_log_dir }}/disk_usage_after.txt
+      when: (root_usage.stdout | int) > (usage_threshold | int)
+
+    - name: Log deleted files
+      copy:
+        content: |
+          ⚠️ Deleted the following large files:
+          {% for file in large_files.stdout_lines %}
+          - {{ file }}
+          {% endfor %}
+        dest: "{{ temp_log_dir }}/file_deleted.txt"
+      when: (root_usage.stdout | int) > (usage_threshold | int)
+
+    # - name: Upload cleanup logs to Jira
+    #   uri:
+    #     url: "{{ jira_url }}/rest/api/2/issue/{{ issue_key }}/attachments"
+    #     method: POST
+    #     headers:
+    #       Authorization: "Basic {{ jira_auth }}"
+    #       X-Atlassian-Token: "no-check"
+    #     body_format: form-multipart
+    #     src: "{{ item }}"
+    #     status_code: [200, 201]
+    #   with_items:
+    #     - "{{ temp_log_dir }}/disk_usage_before.txt"
+    #     - "{{ temp_log_dir }}/disk_usage_after.txt"
+    #     - "{{ temp_log_dir }}/file_deleted.txt"
+    #   delegate_to: localhost
+    #   when: (root_usage.stdout | int) > (usage_threshold | int)

@@ -1,0 +1,86 @@
+- name: Close Jira Issue
+  
+
+  block:
+
+    - name: Check if Jira issue key file exists
+      stat:
+        path: "{{ jira_issue_key_path }}"
+      register: jira_file
+
+    - name: Fail if Jira issue key file does not exist
+      fail:
+        msg: "⚠️ File {{ jira_issue_key_path }} not found! Make sure the create-jira playbook ran successfully."
+      when: not jira_file.stat.exists
+
+    - name: Load Jira issue key from file
+      slurp:
+        src: "{{ jira_issue_key_path }}"  # Mengakses file issue key di remote host
+      register: jira_issue_key_file
+
+    - name: Decode Jira issue key
+      set_fact:
+        issue_key: "{{ jira_issue_key_file.content | b64decode | trim }}"  # Mendekode issue key yang telah diambil dari file
+
+    - name: Check if cleanup log files exist
+      stat:
+        path: "{{ item }}"
+      register: cleanup_log_file_status
+      loop: "{{ cleanup_log_files }}"
+
+    - name: Upload cleanup log file using curl
+      ansible.builtin.command: >
+        curl -s -X POST
+        -H "Authorization: Basic {{ jira_auth }}"
+        -H "X-Atlassian-Token: no-check"
+        -F "file=@{{ item.item }}"
+        {{ jira_url }}/rest/api/2/issue/{{ issue_key }}/attachments
+      loop: "{{ cleanup_log_file_status.results }}"
+      when: item.stat.exists
+
+    - name: Add comment to Jira ticket
+      uri:
+        url: "{{ jira_url }}/rest/api/2/issue/{{ issue_key }}/comment"
+        method: POST
+        headers:
+          Authorization: "Basic {{ jira_auth }}"
+          Content-Type: "application/json"
+          X-ExperimentalApi: "opt-in"
+        body_format: json
+        body:
+          body: "🧹 Disk cleanup logs have been uploaded. Proceeding to close this ticket."
+        status_code: 201
+
+    - name: Get available transitions for the issue
+      uri:
+        url: "{{ jira_url }}/rest/api/2/issue/{{ issue_key }}/transitions"
+        method: GET
+        headers:
+          Authorization: "Basic {{ jira_auth }}"
+          Content-Type: "application/json"
+          X-ExperimentalApi: "opt-in"
+        return_content: yes
+      register: transitions_list
+
+    - name: Show list of available transitions
+      debug:
+        msg: "{{ transitions_list.json.transitions | map(attribute='name') | list }}"
+
+    - name: Get transition ID for 'Done' or 'Close'
+      set_fact:
+        close_transition_id: >-
+          {{ (transitions_list.json.transitions | selectattr('name', 'in', ['Done', 'Close']) | list).0.id }}
+
+    - name: Transition issue to Done or Close
+      uri:
+        url: "{{ jira_url }}/rest/api/2/issue/{{ issue_key }}/transitions"
+        method: POST
+        headers:
+          Authorization: "Basic {{ jira_auth }}"
+          Content-Type: "application/json"
+          X-ExperimentalApi: "opt-in"
+        body_format: json
+        body:
+          transition:
+            id: "{{ close_transition_id }}"
+        status_code: [204]

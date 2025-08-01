@@ -1,0 +1,41 @@
+---
+- name: Destroy GCP VM 
+
+  block:
+  
+    # Setup tasks remain the same...
+    - name: Set GCloud Config Path to Writable Directory
+      ansible.builtin.shell: |
+        mkdir -p /tmp/gcloud-config
+        gcloud config configurations create ansible-config || true
+        gcloud config set core/log_http false
+      environment: "{{ gcloud_env }}"
+      changed_when: false
+    
+    - name: Authenticate gcloud using Service Account
+      ansible.builtin.command:
+        cmd: "gcloud auth activate-service-account --key-file={{ service_account_key }}"
+      environment: "{{ gcloud_env }}"
+      changed_when: false
+
+    - name: Set gcloud project ID
+      ansible.builtin.command:
+        cmd: "gcloud config set project {{ project_id }}"
+      environment: "{{ gcloud_env }}"
+      changed_when: false
+
+    # Cleanup task
+    - name: Delete GCP VM
+      google.cloud.gcp_compute_instance:
+        auth_kind: serviceaccount
+        service_account_file: "{{ service_account_key }}"
+        project: "{{ project_id }}"
+        zone: "{{ zone }}"
+        name: "{{ instance_name }}"
+        state: absent
+      when: instance_name is defined
+
+    - name: Show cleanup message
+      debug:
+        msg: "GCP VM '{{ instance_name }}' has been deleted."
+      when: instance_name is defined

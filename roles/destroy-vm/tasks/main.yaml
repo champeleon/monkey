@@ -1,0 +1,3 @@
+---
+- name: Include Destroy VM tasks
+  include_tasks: destroy-vm.yaml

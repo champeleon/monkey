@@ -1,0 +1,5 @@
+---
+postgresql_version: 15
+db_name: izenodb
+db_user: izenouser
+db_password: "P@ssw0rd@123!"

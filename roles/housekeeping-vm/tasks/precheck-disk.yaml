@@ -1,0 +1,54 @@
+---
+- name: Precheck Disk Status
+
+  block:
+ 
+    - name: Get root (/) disk usage percent 
+      shell: df / | awk 'NR==2 {gsub("%",""); print $5}'
+      register: root_usage
+      changed_when: false
+
+    - name: Create log directory
+      file:
+        path: "{{ temp_log_dir }}"
+        state: directory
+        mode: 0755
+
+    - name: Save disk usage before cleanup
+      shell: df -h > {{ temp_log_dir }}/disk_usage_before.txt
+      changed_when: false
+
+    - name: Filter excluded paths under scan paths
+      set_fact:
+        filtered_excluded_paths: >-
+          {{
+            excluded_paths
+            | select('match', '^(' + scan_paths | map('regex_escape') | join('|') + ')')
+            | list
+          }}
+
+    - name: Identify large files to delete
+      shell: |
+        find {{ scan_paths | join(' ') }} \
+        {% if filtered_excluded_paths | length > 0 %}
+        \( {{ filtered_excluded_paths
+              | map('regex_escape')
+              | map('regex_replace', '^', '-path ') 
+              | join(' -o ') }} \) -prune -o \
+        {% endif %}
+        -type f -size +{{ file_size_threshold }} -print 2>/dev/null || true
+      register: large_files
+      changed_when: false
+      failed_when: false
+      when: (root_usage.stdout | int) > (usage_threshold | int)
+
+    - name: Log large files
+      debug:
+        msg: |
+          ⚠️ WARNING: Found large files:
+          {% for file in large_files.stdout_lines %}
+          - {{ file }}
+          {% endfor %}
+      when:
+        - (root_usage.stdout | int) > (usage_threshold | int)
+        - large_files.stdout != ''

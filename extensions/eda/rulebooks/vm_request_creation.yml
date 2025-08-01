@@ -1,0 +1,26 @@
+- name: Listen for Jira GCP VM Creation Event
+  hosts: all
+  execution_strategy: sequential
+  sources:
+    - ansible.eda.webhook:
+        host: 0.0.0.0
+        port: 5000
+  rules:
+    - name: Handle vm creation
+      condition: event.payload.project_id == "coe-poc-408608"
+      action:
+        run_job_template:
+          name: "TF Provision GCP VM"
+          organization: "Default"
+          job_args:
+            extra_vars:
+              vm_name: "{{ event.payload.vm_name }}"
+              project_id: "{{ event.payload.project_id }}"
+              machine_type: "{{ event.payload.machine_type }}"
+              region: "{{ event.payload.region }}"
+              zone: "{{ event.payload.zone }}"
+              network: "{{ event.payload.network }}"
+              enable_public_ip: "{{ event.payload.enable_public_ip }}"
+              boot_disk_image: "{{ event.payload.boot_disk_image }}"
+              boot_disk_size: "{{ event.payload.boot_disk_size }}"
+              issue_key: "{{ event.payload.issue_key }}"

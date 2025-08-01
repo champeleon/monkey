@@ -1,0 +1,96 @@
+- name: Create a Jira issue and upload disk status
+
+  block:
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    - name: Set dynamic summary and description
+      set_fact:
+        summary_issue: "Disk Cleanup Request - {{ ansible_default_ipv4.address }}"
+        description_issue: |
+          Request to perform disk cleanup on the VM {{ inventory_hostname }} ({{ ansible_default_ipv4.address }}).
+          This issue was created automatically by Ansible.
+
+    - name: Create Jira Issue
+      uri:
+        url: "{{ jira_url }}/rest/servicedeskapi/request"
+        method: POST
+        headers:
+          Authorization: "Basic {{ jira_auth }}"
+          Content-Type: "application/json"
+          X-ExperimentalApi: "opt-in"
+        body_format: json
+        body:
+          serviceDeskId: "{{ service_desk_id }}"
+          requestTypeId: "{{ request_type }}"
+          requestFieldValues:
+            summary: "{{ summary_issue }}"
+            description: "{{ description_issue }}"
+        status_code: 201
+      register: jira_create_response
+      
+
+    - name: Save issueKey to fact
+      set_fact:
+        issue_key: "{{ jira_create_response.json.issueKey }}"
+      
+
+    - name: Save issue key to file
+      copy:
+        dest: "{{ jira_issue_key_path }}"
+        content: "{{ issue_key }}"
+        mode: '0644'
+      
+
+    - name: Check if Jira issue key file exists
+      stat:
+        path: "{{ jira_issue_key_path }}"
+      register: jira_file_check
+      
+
+    - name: Fail if Jira issue key file does not exist
+      fail:
+        msg: "⚠️ File {{ jira_issue_key_path }} not found! Make sure the create-jira playbook ran successfully."
+      when: not jira_file_check.stat.exists
+      
+
+    - name: Check disk usage on remote host
+      command: df -kh
+      register: disk_status
+      changed_when: false
+
+    - name: Write disk status to local file
+      local_action:
+        module: copy
+        content: "{{ disk_status.stdout }}"
+        dest: "{{ local_file_path }}"
+      become: false
+      delegate_to: localhost
+
+    - name: Upload attachment using curl
+      ansible.builtin.command: >
+        curl -s -X POST
+        -H "Authorization: Basic {{ jira_auth }}"
+        -H "X-Atlassian-Token: no-check"
+        -F "file=@{{ local_file_path }}"
+        {{ jira_url }}/rest/api/2/issue/{{ issue_key }}/attachments
+      register: jira_upload_result
+      become: false
+      delegate_to: localhost
+      
+    - name: Show upload result
+      debug:
+        var: jira_upload_result.stdout
+
+    - name: Add comment to Jira ticket
+      uri:
+        url: "{{ jira_url }}/rest/api/2/issue/{{ issue_key }}/comment"
+        method: POST
+        headers:
+          Authorization: "Basic {{ jira_auth }}"
+          Content-Type: "application/json"
+        body_format: json
+        body:
+          body: "✅ Disk usage status from server {{ inventory_hostname }} has been checked and attached."
+        status_code: 201
+      

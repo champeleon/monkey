@@ -1,0 +1,108 @@
+- name: Create Jira Issues for Non-Running Pods in OpenShift
+  block:
+    - name: Login to OpenShift
+      command: >
+        /tmp/bin/oc login --server={{ openshift_url }}
+        --username={{ openshift_username }}
+        --password={{ openshift_password }}
+        --insecure-skip-tls-verify=true
+      register: login_result
+      changed_when: false
+
+    - name: Fail if login is unsuccessful
+      fail:
+        msg: "Login to OpenShift failed."
+      when: login_result.rc != 0
+
+    - name: Get list of pods in the project "{{ project }}"
+      command: >
+        /tmp/bin/oc get pods -n {{ project }} --no-headers -o custom-columns="NAME:.metadata.name,STATUS:.status.containerStatuses[0].state.waiting.reason"
+      register: pods_result
+      changed_when: false
+
+    - name: Parse and filter problematic pods
+      set_fact:
+        problematic_pods: "{{ pods_result.stdout_lines
+          | map('regex_replace', '^(\\S+)\\s+(\\S+)$', '\\1:\\2')
+          | select('search', ':Pending|:Terminating|:CrashLoopBackOff|:Failed|:ImagePullBackOff')
+          | list }}"
+
+    - name: Get priority list from Jira
+      uri:
+        url: "{{ jira_url }}/rest/api/2/priority"
+        method: GET
+        user: "{{ jira_username }}"
+        password: "{{ jira_api_token }}"
+        force_basic_auth: yes
+        return_content: yes
+      register: priority_list
+
+    - name: Get ID for priority "{{ new_priority }}"
+      set_fact:
+        priority_id: "{{ (priority_list.json | selectattr('name', 'equalto', new_priority) | list | first).id }}"
+      when: priority_list.json | selectattr('name', 'equalto', new_priority) | list | length > 0
+
+    - name: Create Jira issue for each problematic pod
+      community.general.jira:
+        uri: "{{ jira_url }}"
+        username: "{{ jira_username }}"
+        password: "{{ jira_api_token }}"
+        project: "{{ project_key }}"
+        issuetype: "{{ issue_type }}"
+        summary: "[ALERT] Pod {{ item.split(':')[0] }} status {{ item.split(':')[1] }}"
+        description: "Pod {{ item.split(':')[0] }} is in status {{ item.split(':')[1] }} and needs immediate attention."
+        operation: create
+        fields:
+          priority:
+            id: "{{ priority_id }}"
+      loop: "{{ problematic_pods }}"
+      register: jira_issues
+      when: item.split(':') | length == 2
+
+    - name: Extract Jira issue keys
+      set_fact:
+        issue_keys: "{{ jira_issues.results | selectattr('meta.key', 'defined') | map(attribute='meta.key') | list }}"
+
+    - name: Save Jira issue keys to files
+      copy:
+        content: "{{ item.1 }}"
+        dest: "/tmp/jira_issue_key_{{ item.0.split(':')[0] }}.txt"
+      loop: "{{ problematic_pods | zip(issue_keys) | list }}"
+
+    - name: Send email notifications
+      mail:
+        host: "{{ smtp_server }}"
+        port: "{{ smtp_port }}"
+        username: "{{ smtp_username }}"
+        password: "{{ smtp_password }}"
+        to: "{{ recipient_email }}"
+        from: "{{ smtp_sender }}"
+        subject: "[ALERT] Pod {{ item.0.split(':')[0] }} status {{ item.0.split(':')[1] }}"
+        body: |
+          <html>
+          <body>
+            <p><strong>A new Jira ticket has been created for pod {{ item.0.split(':')[0] }}:</strong></p>
+            <table border="1" cellpadding="5" cellspacing="0">
+              <tr>
+                <td><strong>Issue Key</strong></td>
+                <td>{{ item.1 }}</td>
+              </tr>
+              <tr>
+                <td><strong>Summary</strong></td>
+                <td>[ALERT] Pod {{ item.0.split(':')[0] }} is {{ item.0.split(':')[1] }}</td>
+              </tr>
+              <tr>
+                <td><strong>Description</strong></td>
+                <td>Pod {{ item.0.split(':')[0] }} is in {{ item.0.split(':')[1] }} state and needs immediate attention.</td>
+              </tr>
+              <tr>
+                <td><strong>Priority</strong></td>
+                <td>{{ new_priority }}</td>
+              </tr>
+            </table>
+            <p>🔗 <a href="{{ jira_url }}/browse/{{ item.1 }}">View Ticket</a></p>
+          </body>
+          </html>
+        subtype: html
+        secure: starttls
+      loop: "{{ problematic_pods | zip(issue_keys) | list }}"
